@@ -1,0 +1,28 @@
+{
+  "name": "claude-intelsphere-router",
+  "version": "1.0.0",
+  "description": "Local Anthropic-compatible proxy that lets Claude Code run on a single KKU IntelSphere API key.",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/server.ts",
+    "dev": "tsx watch src/server.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "license": "MIT",
+  "keywords": ["claude-code", "anthropic", "proxy", "intelsphere", "kku"],
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.0.8",
+    "hono": "^4.12.27"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.0",
+    "tsx": "^4.23.0",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.9"
+  }
+}
