@@ -104,8 +104,8 @@ curl http://127.0.0.1:3456/v1/messages \
 | `intelsphere.endpoint` | `https://gen.ai.kku.ac.th/api/v1/chat/completions` | Gateway URL. |
 | `intelsphere.providers` | `[]` | Try-order. Empty = the built-in order. Put one name in the list to pin a single provider. |
 | `intelsphere.maxOutputTokens` | `8192` | Output ceiling. Claude Code asks for 32k and providers reject it. |
-| `intelsphere.timeoutMs` | `300000` | Abort one provider call after this long. A full 8k-token answer can take ~3 minutes, because the gateway does not stream. |
-| `anthropic.enabled` | `false` | Optional last resort: forward to `api.anthropic.com` when every provider fails. Only useful if you *do* have Anthropic credentials. |
+| `intelsphere.timeoutMs` | `300000` | Budget for the whole turn; each provider tried gets what is left of it. A full 8k-token answer can take ~3 minutes, because the gateway does not stream. |
+| `anthropic.enabled` | `false` | Optional last resort: forward to `api.anthropic.com` when every provider fails. The router has no Anthropic credential of its own, so it forwards yours untouched — this only does something if you started Claude Code with a **real** Anthropic token instead of `dummy`. |
 | `fakeStream.*` | `80` / `10` | Pace of the simulated stream, in characters per chunk and ms between chunks. |
 
 Pin a single provider:
@@ -114,7 +114,8 @@ Pin a single provider:
 "providers": ["Deepseek"]
 ```
 
-Providers the router knows: `Claude`, `Deepseek`, `Gemini`, `Qwen`, `OpenAI`, `xAI`, `Nova`,
+Providers the router knows — **names are case-sensitive**, and an unrecognised one is ignored
+with a warning at startup: `Claude`, `Deepseek`, `Gemini`, `Qwen`, `OpenAI`, `xAI`, `Nova`,
 `MiniMax`, `MoonshotAI`, `Meta`, `Mistral`.
 
 ## Endpoints
@@ -123,9 +124,9 @@ Providers the router knows: `Claude`, `Deepseek`, `Gemini`, `Qwen`, `OpenAI`, `x
 |---|---|
 | `POST /v1/messages` | The real one — translated and sent to IntelSphere. |
 | `POST /v1/messages/count_tokens` | Answered locally with a chars/4 estimate (the gateway has no token counter). |
-| `GET /v1/models` | Synthetic list built from the provider map. |
+| `GET /v1/models` | Synthetic list built from the provider map. Informational: the model a client asks for does not steer the walk (except a Claude id, which is passed through when Claude is the provider). |
 | `GET /status` | Provider order, which providers are out of quota, last remaining-token figure the gateway reported, request counts. |
-| `POST /reset-quota` | Clears the "out of quota" flags without a restart (they reset daily anyway). |
+| `POST /reset-quota` | Clears the "out of quota" flags immediately. They expire on their own after 30 minutes, so the router recovers across the gateway's daily reset without this. |
 
 ## Known limits
 
@@ -148,6 +149,7 @@ Providers the router knows: `Claude`, `Deepseek`, `Gemini`, `Qwen`, `OpenAI`, `x
 | Claude Code asks you to log in | `ANTHROPIC_AUTH_TOKEN` is not set in that shell. |
 | Claude Code hits a real Anthropic account | `ANTHROPIC_BASE_URL` is not set in *that* shell — check `echo $ANTHROPIC_BASE_URL`. |
 | `no provider served the request` | Every provider was tried. Check `/status` to see which are out of quota. |
+| `no known provider in intelsphere.providers` | A name in that list is misspelled — they are case-sensitive (`Deepseek`, not `deepseek`). |
 | Request hangs for minutes | Normal for a long answer — the gateway does not stream. Lower `maxOutputTokens` for snappier turns. |
 
 ## Development

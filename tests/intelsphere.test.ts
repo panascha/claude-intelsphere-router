@@ -181,6 +181,69 @@ describe("IntelSphereClient.serve", () => {
     }
   });
 
+  it("fails non-retryably when every configured provider name is unknown", async () => {
+    const calls = stubFetch([]);
+    // A retryable 429 here would loop the client forever against a list that can
+    // never serve anything — the usual cause is a lowercase name in the config.
+    await expect(
+      new IntelSphereClient(makeConfig(["deepseek"])).serve({ messages: [] })
+    ).rejects.toMatchObject({ exhausted: false });
+    await expect(
+      new IntelSphereClient(makeConfig(["deepseek"])).serve({ messages: [] })
+    ).rejects.toThrow(/no known provider/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("reports unknown provider names for the startup warning", () => {
+    const client = new IntelSphereClient(makeConfig(["Claude", "deepseek", "Nope"]));
+    expect(client.unknownProviders).toEqual(["deepseek", "Nope"]);
+    expect(client.providerOrder).toEqual(["Claude"]);
+  });
+
+  it("stops walking once the whole-turn budget is spent", async () => {
+    const config = makeConfig(["Claude", "Deepseek", "Qwen"]);
+    config.intelsphere.timeoutMs = 50;
+    let call = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        call++;
+        await new Promise((r) => setTimeout(r, 60)); // outlives the budget
+        return new Response(JSON.stringify({ error: "no choices" }), { status: 200 });
+      })
+    );
+
+    await expect(new IntelSphereClient(config).serve({ messages: [] })).rejects.toThrow(
+      /time budget/
+    );
+    // Without the budget check the walk would have tried all three.
+    expect(call).toBe(1);
+  });
+
+  it("aborts the gateway call when the client goes away", async () => {
+    const controller = new AbortController();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: any) => {
+        controller.abort();
+        // Mimic undici: the aborted signal surfaces as an AbortError.
+        const err: any = new Error("aborted");
+        err.name = "AbortError";
+        void init;
+        throw err;
+      })
+    );
+
+    await expect(
+      new IntelSphereClient(makeConfig(["Claude"])).serve({ messages: [] }, undefined, controller.signal)
+    ).rejects.toThrow(/client closed/);
+  });
+
+  it("routes a haiku-class request to the cheap Claude model", () => {
+    expect(pickModel("Claude", "claude-haiku-4-5-20251001")).toBe("claude-haiku-4.5");
+    expect(pickModel("Claude", "claude-sonnet-4-5-20250929")).toBe("claude-sonnet-4.5");
+  });
+
   it("stops immediately on a bad key rather than trying every provider", async () => {
     const calls = stubFetch([{ status: 403, body: "invalid api key" }]);
     await expect(

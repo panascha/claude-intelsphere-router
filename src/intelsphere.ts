@@ -64,8 +64,14 @@ export class IntelSphereError extends Error {
 
 /** Which model to send for a provider, honouring an explicitly requested Claude model. */
 export function pickModel(provider: string, requestedModel?: string): string | undefined {
-  if (provider === "Claude" && requestedModel && CLAUDE_MODELS.includes(requestedModel)) {
-    return requestedModel;
+  if (provider === "Claude" && requestedModel) {
+    if (CLAUDE_MODELS.includes(requestedModel)) return requestedModel;
+    // Claude Code runs its background chores (conversation titles, summaries)
+    // against a haiku-class model and only its main turns against sonnet. Those
+    // ids are dated (`claude-haiku-4-5-20251001`) so they never match the list
+    // above — without this, every cheap chore spends the sonnet quota, which is
+    // the first provider tried and the one worth conserving.
+    if (/haiku/i.test(requestedModel)) return "claude-haiku-4.5";
   }
   return PROVIDER_MODEL_MAP[provider];
 }
@@ -137,6 +143,11 @@ export class IntelSphereClient {
     return order.filter((p) => PROVIDER_MODEL_MAP[p]);
   }
 
+  /** Configured names this router has no model for — a typo check for startup. */
+  get unknownProviders(): string[] {
+    return this.config.intelsphere.providers.filter((p) => !PROVIDER_MODEL_MAP[p]);
+  }
+
   status(): Record<string, unknown> {
     return {
       configured: this.configured,
@@ -162,15 +173,37 @@ export class IntelSphereClient {
    * `IntelSphereError` when every provider was tried — `exhausted` is true only
    * when the reason was quota rather than a bad request or an outage.
    */
-  async serve(openaiRequest: any, requestedModel?: string): Promise<ServeResult> {
+  async serve(
+    openaiRequest: any,
+    requestedModel?: string,
+    clientSignal?: AbortSignal
+  ): Promise<ServeResult> {
     const { apiKey, endpoint, maxOutputTokens, timeoutMs } = this.config.intelsphere;
     if (!apiKey) throw new IntelSphereError("no IntelSphere API key configured");
 
+    const order = this.providerOrder;
+    if (!order.length) {
+      // Never retryable, and worth its own message: the usual cause is a typo in
+      // `intelsphere.providers` (the names are case-sensitive), and reporting
+      // that as quota exhaustion would send the client into a retry loop against
+      // a list that can never serve anything.
+      const configured = this.config.intelsphere.providers;
+      throw new IntelSphereError(
+        configured.length
+          ? `no known provider in intelsphere.providers (${configured.join(", ")}). ` +
+            `Known providers: ${Object.keys(PROVIDER_MODEL_MAP).join(", ")}`
+          : "no providers available"
+      );
+    }
+
+    // Whole-request budget, not just a per-call one: a walk of eleven providers
+    // each failing slowly would otherwise stack unbounded latency onto one turn.
+    const deadline = Date.now() + timeoutMs;
     const estTokens = estimateTokens(openaiRequest);
     const failures: string[] = [];
     let quotaOnly = true;
 
-    for (const provider of this.providerOrder) {
+    for (const provider of order) {
       if (this.isExhausted(provider)) {
         failures.push(`${provider}: out of quota`);
         continue;
@@ -182,6 +215,12 @@ export class IntelSphereClient {
         failures.push(`${provider}: context too small for ~${estTokens} tokens`);
         continue;
       }
+      const budgetLeft = deadline - Date.now();
+      if (budgetLeft <= 0) {
+        quotaOnly = false;
+        failures.push(`time budget of ${timeoutMs}ms exhausted before ${provider}`);
+        break;
+      }
       const model = pickModel(provider, requestedModel)!;
 
       const started = Date.now();
@@ -192,16 +231,22 @@ export class IntelSphereClient {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
           body: JSON.stringify(buildPayload(openaiRequest, model, maxOutputTokens)),
-          signal: AbortSignal.timeout(timeoutMs),
+          // The client's own signal is folded in so that pressing Esc in Claude
+          // Code actually stops the gateway call instead of leaving it to finish
+          // and bill the quota for an answer nobody will read.
+          signal: clientSignal
+            ? AbortSignal.any([AbortSignal.timeout(budgetLeft), clientSignal])
+            : AbortSignal.timeout(budgetLeft),
         });
         text = await res.text();
       } catch (err: any) {
         quotaOnly = false;
+        if (clientSignal?.aborted) throw new IntelSphereError("client closed the request");
         if (isAbortError(err)) {
           // At our abort the gateway is probably still generating and still
           // spending this key's quota. Retrying on another provider would pay
           // for the same turn twice, so give up on the whole request.
-          throw new IntelSphereError(`${provider} timed out after ${timeoutMs}ms`);
+          throw new IntelSphereError(`${provider} timed out after ${budgetLeft}ms`);
         }
         // Every provider sits behind the same host, so a transport failure is
         // the gateway being unreachable, not this provider being broken.

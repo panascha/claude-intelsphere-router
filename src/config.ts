@@ -19,13 +19,20 @@ export interface RouterConfig {
     providers: string[];
     /** Per-request output ceiling. Providers reject Claude Code's default 32k. */
     maxOutputTokens: number;
-    /** Abort one provider call after this many ms. */
+    /**
+     * Budget for the WHOLE turn, not one call: each provider attempt gets
+     * whatever is left of it. Without a total, a walk of eleven providers that
+     * each fail slowly could keep one turn running for the sum of their timeouts.
+     */
     timeoutMs: number;
   };
   /**
    * Optional last resort: forward to api.anthropic.com when every provider
-   * failed. Off by default — it only works if you have your own Anthropic
-   * credentials, and with `enabled: false` the router never talks to Anthropic.
+   * failed. Off by default, and note that the router forwards the client's own
+   * credentials untouched — it has none of its own to add. So this only does
+   * something when Claude Code was started with a REAL Anthropic token rather
+   * than the dummy one the README suggests; with `dummy` the fallback just
+   * returns Anthropic's 401.
    */
   anthropic: {
     enabled: boolean;
