@@ -149,6 +149,38 @@ describe("IntelSphereClient.serve", () => {
     ).rejects.toMatchObject({ exhausted: false });
   });
 
+  it("does not call a request too large for the provider, and fails non-retryably", async () => {
+    const calls = stubFetch([]);
+    const huge = { messages: [{ role: "user", content: "x".repeat(600_000) }] };
+
+    await expect(
+      new IntelSphereClient(makeConfig(["Deepseek"])).serve(huge)
+      // exhausted:false matters — a 429 would make the client SDK retry a
+      // request that can never fit.
+    ).rejects.toMatchObject({ exhausted: false });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("stops trying a provider only until its quota flag expires", async () => {
+    vi.useFakeTimers();
+    try {
+      stubFetch([
+        { status: 401, body: "you have reached daily limit" },
+        { status: 200, body: ok("second") },
+        { status: 200, body: ok("third") },
+      ]);
+      const client = new IntelSphereClient(makeConfig(["Claude", "Deepseek"]));
+      await client.serve({ messages: [] }); // Claude 401 -> Deepseek serves
+      expect((client.status() as any).providers[0].exhausted).toBe(true);
+
+      vi.advanceTimersByTime(31 * 60_000);
+      // The flag has aged out, so Claude is retried and serves this time.
+      expect((await client.serve({ messages: [] })).provider).toBe("intelsphere:Claude");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stops immediately on a bad key rather than trying every provider", async () => {
     const calls = stubFetch([{ status: 403, body: "invalid api key" }]);
     await expect(

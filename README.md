@@ -142,6 +142,7 @@ Providers the router knows: `Claude`, `Deepseek`, `Gemini`, `Qwen`, `OpenAI`, `x
 
 | Symptom | Fix |
 |---|---|
+| `⚠ claude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth source is set` | Harmless, and expected. It only means Claude Code is using the router's dummy token instead of a claude.ai login. |
 | `NO API KEY` on startup | `intelsphere.apiKey` is empty and `INTELSPHERE_API_KEY` is unset. |
 | `IntelSphere rejected the API key (HTTP 401)` | Wrong or expired key. |
 | Claude Code asks you to log in | `ANTHROPIC_AUTH_TOKEN` is not set in that shell. |

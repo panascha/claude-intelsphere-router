@@ -4,10 +4,15 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PORT="$(node -e "
-  try { console.log(JSON.parse(require('fs').readFileSync('$REPO/config.local.json','utf8')).port || 3456) }
-  catch { console.log(3456) }
-")"
+
+# Read the port with sed rather than node: `node -e` is CommonJS while this
+# package is ESM, and its console output is colourised on a TTY — both of which
+# silently produced a wrong port here.
+PORT=""
+if [ -f "$REPO/config.local.json" ]; then
+  PORT="$(sed -n 's/.*"port"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$REPO/config.local.json" | head -1)"
+fi
+PORT="${PORT:-3456}"
 URL="http://127.0.0.1:$PORT"
 
 if ! curl -fsS "$URL/status" >/dev/null 2>&1; then

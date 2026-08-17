@@ -98,13 +98,33 @@ function isAbortError(err: any): boolean {
   return names.includes("TimeoutError") || names.includes("AbortError");
 }
 
+/**
+ * How long a provider stays benched after it reports "out of quota". The
+ * gateway resets quota daily, but this router is meant to stay running for
+ * days: a permanent flag would leave every provider benched forever after one
+ * dry afternoon. Expiring costs one wasted probe per provider per half hour and
+ * makes the router heal itself across the daily reset.
+ */
+const EXHAUSTED_TTL_MS = 30 * 60_000;
+
 export class IntelSphereClient {
   /** Last `daily_remaining_tokens` the gateway reported, per provider. Free telemetry for /status. */
   private remaining = new Map<string, { tokens: number; at: number }>();
-  /** Providers this key has already been told it is out of, for today. */
-  private exhausted = new Set<string>();
+  /** Provider -> when its "out of quota" verdict stops applying. */
+  private exhausted = new Map<string, number>();
 
   constructor(private config: RouterConfig) {}
+
+  /** True while this provider's last "out of quota" verdict is still fresh. */
+  private isExhausted(provider: string): boolean {
+    const until = this.exhausted.get(provider);
+    if (until === undefined) return false;
+    if (Date.now() >= until) {
+      this.exhausted.delete(provider);
+      return false;
+    }
+    return true;
+  }
 
   get configured(): boolean {
     return Boolean(this.config.intelsphere.apiKey);
@@ -123,7 +143,7 @@ export class IntelSphereClient {
       providers: this.providerOrder.map((provider) => ({
         provider,
         model: PROVIDER_MODEL_MAP[provider],
-        exhausted: this.exhausted.has(provider),
+        exhausted: this.isExhausted(provider),
         remainingTokens: this.remaining.get(provider)?.tokens ?? null,
         observedAt: this.remaining.get(provider)
           ? new Date(this.remaining.get(provider)!.at).toISOString()
@@ -151,11 +171,14 @@ export class IntelSphereClient {
     let quotaOnly = true;
 
     for (const provider of this.providerOrder) {
-      if (this.exhausted.has(provider)) {
+      if (this.isExhausted(provider)) {
         failures.push(`${provider}: out of quota`);
         continue;
       }
       if (!fitsContext(provider, estTokens, maxOutputTokens)) {
+        // Not a quota problem: retrying an oversized request changes nothing,
+        // so it must not come back as a retryable 429.
+        quotaOnly = false;
         failures.push(`${provider}: context too small for ~${estTokens} tokens`);
         continue;
       }
@@ -214,7 +237,7 @@ export class IntelSphereClient {
       }
 
       if (res.status === 401 && text.includes("reached daily limit")) {
-        this.exhausted.add(provider);
+        this.exhausted.set(provider, Date.now() + EXHAUSTED_TTL_MS);
         failures.push(`${provider}: out of quota`);
         continue;
       }
