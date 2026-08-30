@@ -20,7 +20,20 @@ walks down the provider list inside the same request instead of failing.
 - Claude Code installed (`npm i -g @anthropic-ai/claude-code`)
 - Your own IntelSphere API key
 
-## Install
+## Quick start (Windows)
+
+Clone (or download the ZIP), then double-click **`start.bat`**. It does everything:
+
+1. `git pull` to self-update (skipped on a ZIP download / when offline)
+2. checks Node 20+ and offers to install the Claude Code CLI if it is missing
+3. `npm install` if dependencies are missing or an update changed them
+4. prompts for your IntelSphere key on first run and saves `config.local.json`
+5. registers a `claude-is` command in your PowerShell profile, starts the router, and launches Claude Code
+
+After the first run just open a new PowerShell and type `claude-is` anywhere — it reuses the
+running router (or starts one). `git pull` alone updates behavior; no reinstall.
+
+## Install (manual)
 
 ```bash
 git clone <this-repo> claude-intelsphere-router
@@ -62,14 +75,15 @@ $env:ANTHROPIC_AUTH_TOKEN = "dummy"
 claude
 ```
 
-Or use the bundled launcher, which starts the router if it is not already up and sets both
-variables for that shell only:
+Or use the bundled launcher, which self-updates, installs prerequisites + dependencies, prompts
+for the key on first run, starts the router if it is not already up, and sets both variables for
+that shell only:
 
 ```bash
 ./scripts/claude-is.sh          # macOS / Linux
 ```
 ```powershell
-.\scripts\claude-is.ps1         # Windows
+.\scripts\claude-is.ps1         # Windows — or run install-cli.ps1 once to get a `claude-is` command
 ```
 
 ### About `ANTHROPIC_AUTH_TOKEN=dummy`
